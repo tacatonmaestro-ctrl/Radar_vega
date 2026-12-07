@@ -9,7 +9,7 @@ import type { RoutePoint, StudentStop } from './LiveRouteMap';
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
   ssr: false,
   loading: () => (
-    <div className="h-72 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center">
+    <div className="h-72 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center animate-pulse">
       Cargando mapa del recorrido...
     </div>
   ),
@@ -62,6 +62,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
   const [gpsStatus, setGpsStatus] = useState<string>('EN ESPERA · GPS detenido');
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [updatingStudentId, setUpdatingStudentId] = useState<string | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
   const todayDate = new Date().toISOString().split('T')[0];
@@ -190,6 +191,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
   async function handleTripStatus(studentId: string, status: 'picked_up' | 'delivered' | 'absent') {
     if (!bus) return;
+    setUpdatingStudentId(studentId);
     const existing = tripsByStudent[studentId];
 
     if (existing) {
@@ -219,6 +221,10 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
         setTripsByStudent((prev) => ({ ...prev, [studentId]: data }));
       }
     }
+
+    setTimeout(() => {
+      setUpdatingStudentId((curr) => (curr === studentId ? null : curr));
+    }, 250);
   }
 
   useEffect(() => {
@@ -263,6 +269,9 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
   const missingCoordsCount = students.length - stopsWithCoords.length;
 
+  const btnEffect =
+    'transform-gpu transition-all duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.97] active:translate-y-0 cursor-pointer';
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200/70 text-slate-900">
       <header className="sticky top-0 z-20 bg-slate-950/95 backdrop-blur-md text-white border-b border-white/10 shadow-lg">
@@ -279,14 +288,16 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={loadDriverWorkspace}
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold transition-all cursor-pointer"
+              className={`px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 hover:shadow-md border border-white/15 text-xs font-semibold ${btnEffect}`}
             >
               Actualizar
             </button>
             <button
+              type="button"
               onClick={onLogout}
-              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-all cursor-pointer"
+              className={`px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/35 text-white text-xs font-semibold shadow-sm ${btnEffect}`}
             >
               Cerrar sesión
             </button>
@@ -296,7 +307,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         {loading ? (
-          <div className="rounded-3xl bg-white border border-slate-200 p-10 text-center text-slate-500">
+          <div className="rounded-3xl bg-white border border-slate-200 p-10 text-center text-slate-500 animate-pulse">
             Cargando ruta y pasajeros...
           </div>
         ) : !bus ? (
@@ -315,7 +326,16 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                     <h2 className="text-xl font-extrabold text-slate-900">
                       Autobús {bus.plate_number}
                     </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${
+                        tracking
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {tracking && (
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+                      )}
                       {tracking ? 'EN RUTA' : 'EN ESPERA'}
                     </span>
                   </div>
@@ -335,22 +355,24 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                   <button
                     type="button"
                     onClick={() => setShowMiniMap((prev) => !prev)}
-                    className="px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold cursor-pointer"
+                    className={`px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 hover:shadow-md hover:shadow-indigo-600/15 border border-indigo-200 text-indigo-900 text-xs font-extrabold ${btnEffect}`}
                   >
                     {showMiniMap ? 'Ocultar minimapa' : 'Ver minimapa'}
                   </button>
 
                   {!tracking ? (
                     <button
+                      type="button"
                       onClick={startGpsTracking}
-                      className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                      className={`px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 hover:shadow-lg hover:shadow-emerald-600/35 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 ${btnEffect}`}
                     >
                       Iniciar ruta y GPS
                     </button>
                   ) : (
                     <button
+                      type="button"
                       onClick={stopGpsTracking}
-                      className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm cursor-pointer"
+                      className={`px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 hover:shadow-lg hover:shadow-amber-500/35 text-slate-950 text-xs font-extrabold shadow-md shadow-amber-500/20 ${btnEffect}`}
                     >
                       Detener GPS
                     </button>
@@ -373,7 +395,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                 </div>
 
                 {showMiniMap && (
-                  <div className="rounded-2xl border border-indigo-200 bg-slate-900 text-white p-3.5 space-y-2.5">
+                  <div className="rounded-2xl border border-indigo-200 bg-slate-900 text-white p-3.5 space-y-2.5 shadow-md">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-extrabold tracking-wide text-indigo-300">
                         MINIMAPA DE RUTA
@@ -433,7 +455,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                     {shortestRoute.orderedStops.map((stop) => (
                       <div
                         key={stop.id}
-                        className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs"
+                        className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs transition-transform duration-150 hover:-translate-y-0.5"
                       >
                         <div>
                           <span className="font-extrabold text-emerald-900">
@@ -462,6 +484,8 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                 <div className="divide-y divide-slate-100">
                   {students.map((st) => {
                     const currentStatus = tripsByStudent[st.id]?.status ?? 'pending';
+                    const isBusy = updatingStudentId === st.id;
+
                     return (
                       <div
                         key={st.id}
@@ -480,33 +504,36 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => handleTripStatus(st.id, 'picked_up')}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${btnEffect} ${
                               currentStatus === 'picked_up'
-                                ? 'bg-amber-400 text-slate-950'
-                                : 'bg-slate-100 hover:bg-amber-100 text-slate-800'
+                                ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-400/35 ring-2 ring-amber-300'
+                                : 'bg-slate-100 hover:bg-amber-100 hover:shadow-sm text-slate-800'
                             }`}
                           >
                             Recogido
                           </button>
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => handleTripStatus(st.id, 'delivered')}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${btnEffect} ${
                               currentStatus === 'delivered'
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-slate-100 hover:bg-emerald-100 text-slate-800'
+                                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/35 ring-2 ring-emerald-300'
+                                : 'bg-slate-100 hover:bg-emerald-100 hover:shadow-sm text-slate-800'
                             }`}
                           >
                             Entregado
                           </button>
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => handleTripStatus(st.id, 'absent')}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${btnEffect} ${
                               currentStatus === 'absent'
-                                ? 'bg-rose-600 text-white'
-                                : 'bg-slate-100 hover:bg-rose-100 text-slate-800'
+                                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/35 ring-2 ring-rose-300'
+                                : 'bg-slate-100 hover:bg-rose-100 hover:shadow-sm text-slate-800'
                             }`}
                           >
                             Ausente
