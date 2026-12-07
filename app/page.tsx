@@ -111,7 +111,7 @@ export default function HomePage() {
         <div className="flex flex-col items-center gap-3 text-white">
           <div className="h-10 w-10 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
           <p className="text-sm font-medium tracking-wide text-slate-200">
-            Sincronizando Radar de Buses...
+            Sincronizando Radar Vega...
           </p>
         </div>
       </main>
@@ -132,7 +132,6 @@ export default function HomePage() {
 
   return (
     <main className="min-h-screen relative overflow-hidden flex items-center justify-center bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 p-4">
-      {/* Efectos decorativos de iluminación */}
       <div className="pointer-events-none absolute -top-24 -left-24 h-80 w-80 rounded-full bg-amber-400/15 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-blue-500/20 blur-3xl" />
 
@@ -143,7 +142,7 @@ export default function HomePage() {
             SEGURIDAD ESCOLAR EN TIEMPO REAL
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
-            Radar de Buses
+            Radar Vega
           </h1>
           <p className="text-sm text-slate-500">
             Acceso para administración, choferes y familias
