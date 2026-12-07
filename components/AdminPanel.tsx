@@ -1,7 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
+import type { RoutePoint } from './LiveRouteMap';
+
+const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-80 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center">
+      Cargando mapa de flota...
+    </div>
+  ),
+});
 
 interface ProfileItem {
   id: string;
@@ -158,22 +169,22 @@ function SearchableSelect({
 }
 
 export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
-  const [activeTab, setActiveTab] = useState<'buses' | 'users' | 'students'>('users');
+  const [activeTab, setActiveTab] = useState<'buses' | 'users' | 'students' | 'map'>('users');
 
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
   const [buses, setBuses] = useState<BusItem[]>([]);
   const [students, setStudents] = useState<StudentItem[]>([]);
+  const [historyByBus, setHistoryByBus] = useState<Record<string, RoutePoint[]>>({});
+  const [mapBusId, setMapBusId] = useState<string>('');
 
   const [loadingData, setLoadingData] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Buscadores de listas
   const [userSearch, setUserSearch] = useState('');
   const [busSearch, setBusSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
 
-  // Crear usuario nuevo (correo + contraseña)
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newFullName, setNewFullName] = useState('');
@@ -181,21 +192,18 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
   const [newPhone, setNewPhone] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
 
-  // Editar usuario existente
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [editFullName, setEditFullName] = useState('');
   const [editRole, setEditRole] = useState<'driver' | 'parent' | 'admin'>('driver');
   const [editPhone, setEditPhone] = useState('');
   const [updatingProfile, setUpdatingProfile] = useState(false);
 
-  // Formulario Bus
   const [plateNumber, setPlateNumber] = useState('');
   const [routeName, setRouteName] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [isBusActive, setIsBusActive] = useState(true);
   const [savingBus, setSavingBus] = useState(false);
 
-  // Formulario Estudiante
   const [studentName, setStudentName] = useState('');
   const [pickupAddress, setPickupAddress] = useState('');
   const [selectedParentId, setSelectedParentId] = useState('');
@@ -224,7 +232,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     setLoadingData(true);
     setErrorMsg(null);
 
-    const [profilesRes, busesRes, studentsRes] = await Promise.all([
+    const [profilesRes, busesRes, studentsRes, locsRes] = await Promise.all([
       supabase.from('profiles').select('id, full_name, role, phone').order('full_name'),
       supabase
         .from('buses')
@@ -234,6 +242,11 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
         .from('students')
         .select('id, full_name, parent_id, bus_id, pickup_address')
         .order('full_name'),
+      supabase
+        .from('bus_locations')
+        .select('bus_id, lat, lng, updated_at')
+        .order('updated_at', { ascending: true })
+        .limit(500),
     ]);
 
     if (profilesRes.error) {
@@ -244,17 +257,68 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
       syncEditForm(list, preferredProfileId);
     }
 
+    const busList = busesRes.data ?? [];
     if (busesRes.error) setErrorMsg(`Error buses: ${busesRes.error.message}`);
-    else setBuses(busesRes.data ?? []);
+    else {
+      setBuses(busList);
+      if (busList.length > 0 && !mapBusId) {
+        setMapBusId(busList[0].id);
+      }
+    }
 
     if (studentsRes.error) setErrorMsg(`Error estudiantes: ${studentsRes.error.message}`);
     else setStudents(studentsRes.data ?? []);
+
+    const routeMap: Record<string, RoutePoint[]> = {};
+    (locsRes.data ?? []).forEach((row) => {
+      if (!row.bus_id) return;
+      const lat = Number(row.lat);
+      const lng = Number(row.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (!routeMap[row.bus_id]) routeMap[row.bus_id] = [];
+      routeMap[row.bus_id].push({ lat, lng, updated_at: row.updated_at });
+    });
+    setHistoryByBus(routeMap);
 
     setLoadingData(false);
   }
 
   useEffect(() => {
     loadAllAdminData();
+
+    const channel = supabase
+      .channel('admin-locations-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bus_locations' },
+        (payload) => {
+          const row = payload.new as
+            | {
+                bus_id?: string;
+                lat?: number | string;
+                lng?: number | string;
+                updated_at?: string;
+              }
+            | undefined;
+          if (!row?.bus_id) return;
+          const lat = Number(row.lat);
+          const lng = Number(row.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+          setHistoryByBus((prev) => ({
+            ...prev,
+            [row.bus_id!]: [
+              ...(prev[row.bus_id!] ?? []).slice(-499),
+              { lat, lng, updated_at: row.updated_at || new Date().toISOString() },
+            ],
+          }));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   function clearAlerts() {
@@ -274,7 +338,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
   const parentOptions: SearchOption[] = parents.map((p) => ({
     id: p.id,
     label: p.full_name,
-    sublabel: p.phone ? `Tel: ${p.phone}` : 'Encargado',
+    sublabel: dPhoneOrLabel(p),
   }));
 
   const busOptions: SearchOption[] = buses.map((b) => ({
@@ -289,6 +353,10 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     sublabel: `${p.role}${p.phone ? ` · Tel: ${p.phone}` : ''}`,
   }));
 
+  function dPhoneOrLabel(p: ProfileItem) {
+    return p.phone ? `Tel: ${p.phone}` : 'Encargado';
+  }
+
   function getProfileName(id: string | null) {
     if (!id) return 'Sin asignar';
     const found = profiles.find((p) => p.id === id);
@@ -301,7 +369,6 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     return found ? `${found.plate_number} · ${found.route_name}` : id.slice(0, 8) + '...';
   }
 
-  // Listas filtradas por buscador
   const filteredProfiles = profiles.filter((p) => {
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
@@ -526,6 +593,9 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     }
   }
 
+  const selectedMapBus = buses.find((b) => b.id === mapBusId) ?? buses[0] ?? null;
+  const selectedMapPoints = selectedMapBus ? historyByBus[selectedMapBus.id] ?? [] : [];
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200/70 text-slate-900">
       <header className="sticky top-0 z-20 bg-slate-950/95 backdrop-blur-md text-white border-b border-white/10 shadow-lg">
@@ -597,12 +667,13 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
             { id: 'users', label: 'Choferes y Papás' },
             { id: 'buses', label: 'Flota y Rutas' },
             { id: 'students', label: 'Estudiantes' },
+            { id: 'map', label: 'Mapa en vivo' },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => {
                 clearAlerts();
-                setActiveTab(tab.id as 'buses' | 'users' | 'students');
+                setActiveTab(tab.id as 'buses' | 'users' | 'students' | 'map');
               }}
               className={`px-4 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${
                 activeTab === tab.id
@@ -866,28 +937,28 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                       required
                       value={routeName}
                       onChange={(e) => setRouteName(e.target.value)}
-                      placeholder="Ej. Ruta Amatitlán Norte"
+                      placeholder="Ej. Ruta Amatitlán Centro"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm"
                     />
                   </div>
 
                   <SearchableSelect
                     label="Chofer asignado"
-                    placeholder="Escribe nombre del chofer..."
+                    placeholder="Buscar chofer..."
                     emptyLabel="-- Sin chofer asignado --"
                     options={driverOptions}
                     value={selectedDriverId}
                     onChange={setSelectedDriverId}
                   />
 
-                  <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 cursor-pointer pt-1">
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={isBusActive}
                       onChange={(e) => setIsBusActive(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      className="rounded border-slate-300"
                     />
-                    Bus habilitado en ruta
+                    Bus activo en operación
                   </label>
 
                   <button
@@ -895,11 +966,11 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                     disabled={savingBus}
                     className="w-full py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-sm transition-all cursor-pointer"
                   >
-                    {savingBus ? 'Guardando...' : 'Registrar bus'}
+                    {savingBus ? 'Guardando bus...' : 'Agregar bus'}
                   </button>
                 </form>
 
-                <div className="lg:col-span-2 rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
+                <div className="lg:col-span-2 rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm h-fit">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <h2 className="text-lg font-extrabold text-slate-900">
                       Flota registrada ({filteredBuses.length})
@@ -908,64 +979,58 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                       type="search"
                       value={busSearch}
                       onChange={(e) => setBusSearch(e.target.value)}
-                      placeholder="Buscar placa, ruta o chofer..."
-                      className="w-full sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      placeholder="Buscar por placa, ruta o chofer..."
+                      className="w-full sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs"
                     />
                   </div>
 
                   {filteredBuses.length === 0 ? (
-                    <p className="text-sm text-slate-500 py-8 text-center">
-                      No hay buses que coincidan con la búsqueda.
-                    </p>
+                    <p className="text-sm text-slate-500 py-8 text-center">No hay buses registrados.</p>
                   ) : (
-                    <div className="space-y-3">
-                      {filteredBuses.map((bus) => (
+                    <div className="space-y-4">
+                      {filteredBuses.map((b) => (
                         <div
-                          key={bus.id}
-                          className="p-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          key={b.id}
+                          className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3"
                         >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-extrabold text-slate-900">
-                                {bus.plate_number}
-                              </span>
-                              <span
-                                className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
-                                  bus.is_active
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-slate-200 text-slate-600'
-                                }`}
-                              >
-                                {bus.is_active ? 'Activo' : 'Inactivo'}
-                              </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="font-extrabold text-slate-900">
+                                {b.plate_number} · {b.route_name}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                Chofer actual: {getProfileName(b.driver_id)}
+                              </p>
                             </div>
-                            <p className="text-sm text-slate-600 font-medium">{bus.route_name}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              Chofer: <strong>{getProfileName(bus.driver_id)}</strong>
-                            </p>
+                            <span
+                              className={`text-xs px-3 py-1 rounded-full font-bold ${
+                                b.is_active
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {b.is_active ? 'Activo' : 'Inactivo'}
+                            </span>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="w-52">
-                              <SearchableSelect
-                                compact
-                                placeholder="Escribir chofer..."
-                                emptyLabel="Sin chofer"
-                                options={driverOptions}
-                                value={bus.driver_id ?? ''}
-                                onChange={(newDriverId) =>
-                                  handleUpdateBus(bus.id, newDriverId || null, bus.is_active)
-                                }
-                              />
-                            </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <SearchableSelect
+                              compact
+                              placeholder="Cambiar chofer..."
+                              emptyLabel="-- Sin chofer --"
+                              options={driverOptions}
+                              value={b.driver_id ?? ''}
+                              onChange={(newDriverId) =>
+                                handleUpdateBus(b.id, newDriverId || null, b.is_active)
+                              }
+                            />
 
                             <button
-                              onClick={() =>
-                                handleUpdateBus(bus.id, bus.driver_id, !bus.is_active)
-                              }
-                              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                              type="button"
+                              onClick={() => handleUpdateBus(b.id, b.driver_id, !b.is_active)}
+                              className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 cursor-pointer"
                             >
-                              {bus.is_active ? 'Pausar' : 'Activar'}
+                              {b.is_active ? 'Marcar como inactivo' : 'Activar bus'}
                             </button>
                           </div>
                         </div>
@@ -993,29 +1058,29 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                       required
                       value={studentName}
                       onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Ej. Sofía Vega"
+                      placeholder="Ej. Andrea Vega"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Dirección de recogida
+                      Punto de recogida
                     </label>
                     <input
                       type="text"
                       required
                       value={pickupAddress}
                       onChange={(e) => setPickupAddress(e.target.value)}
-                      placeholder="Ej. 3a Calle 5-20 Zona 1"
+                      placeholder="Ej. 9 calle 3-94 zona 1"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm"
                     />
                   </div>
 
                   <SearchableSelect
-                    label="Papá / Encargado"
-                    placeholder="Escribe nombre del encargado..."
-                    emptyLabel="-- Sin encargado asignado --"
+                    label="Papá / Mamá"
+                    placeholder="Buscar encargado..."
+                    emptyLabel="-- Sin asignar --"
                     options={parentOptions}
                     value={selectedParentId}
                     onChange={setSelectedParentId}
@@ -1023,8 +1088,8 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
 
                   <SearchableSelect
                     label="Bus asignado"
-                    placeholder="Escribe placa o ruta..."
-                    emptyLabel="-- Sin bus asignado --"
+                    placeholder="Buscar bus..."
+                    emptyLabel="-- Sin bus --"
                     options={busOptions}
                     value={selectedBusId}
                     onChange={setSelectedBusId}
@@ -1035,49 +1100,48 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                     disabled={savingStudent}
                     className="w-full py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-sm transition-all cursor-pointer"
                   >
-                    {savingStudent ? 'Guardando...' : 'Registrar estudiante'}
+                    {savingStudent ? 'Registrando...' : 'Registrar estudiante'}
                   </button>
                 </form>
 
-                <div className="lg:col-span-2 rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
+                <div className="lg:col-span-2 rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm h-fit">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <h2 className="text-lg font-extrabold text-slate-900">
-                      Estudiantes y rutas asignadas ({filteredStudents.length})
+                      Estudiantes ({filteredStudents.length})
                     </h2>
                     <input
                       type="search"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
-                      placeholder="Buscar alumno, encargado o bus..."
-                      className="w-full sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      placeholder="Buscar por nombre, dirección, papá o bus..."
+                      className="w-full sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs"
                     />
                   </div>
 
                   {filteredStudents.length === 0 ? (
                     <p className="text-sm text-slate-500 py-8 text-center">
-                      No hay estudiantes que coincidan con la búsqueda.
+                      No hay estudiantes registrados.
                     </p>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-4">
                       {filteredStudents.map((st) => (
                         <div
                           key={st.id}
-                          className="p-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 space-y-3"
+                          className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3"
                         >
                           <div>
                             <p className="font-extrabold text-slate-900">{st.full_name}</p>
-                            <p className="text-xs text-slate-600">Recogida: {st.pickup_address}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              Encargado: <strong>{getProfileName(st.parent_id)}</strong> · Bus:{' '}
-                              <strong>{getBusLabel(st.bus_id)}</strong>
+                            <p className="text-xs text-slate-500">
+                              Recogida: {st.pickup_address} · Papá: {getProfileName(st.parent_id)} ·
+                              Bus: {getBusLabel(st.bus_id)}
                             </p>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <SearchableSelect
                               compact
-                              placeholder="Escribir nombre de encargado..."
-                              emptyLabel="Sin encargado asignado"
+                              placeholder="Asignar papá/mamá..."
+                              emptyLabel="-- Sin papá --"
                               options={parentOptions}
                               value={st.parent_id ?? ''}
                               onChange={(newParentId) =>
@@ -1091,8 +1155,8 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
 
                             <SearchableSelect
                               compact
-                              placeholder="Escribir placa o ruta..."
-                              emptyLabel="Sin bus asignado"
+                              placeholder="Asignar bus..."
+                              emptyLabel="-- Sin bus --"
                               options={busOptions}
                               value={st.bus_id ?? ''}
                               onChange={(newBusId) =>
@@ -1109,6 +1173,51 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {activeTab === 'map' && (
+              <div className="rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-slate-900">
+                      Monitoreo de recorridos en vivo
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Selecciona una unidad para ver su trayectoria y posición actual.
+                    </p>
+                  </div>
+
+                  <select
+                    value={selectedMapBus?.id ?? ''}
+                    onChange={(e) => setMapBusId(e.target.value)}
+                    className="w-full sm:w-72 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold"
+                  >
+                    {buses.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.plate_number} · {b.route_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedMapBus ? (
+                  <>
+                    <LiveRouteMap
+                      points={selectedMapPoints}
+                      busLabel={`${selectedMapBus.plate_number} · ${selectedMapBus.route_name}`}
+                      heightClass="h-80"
+                    />
+                    <p className="text-xs text-slate-500">
+                      Puntos registrados para {selectedMapBus.plate_number}:{' '}
+                      <strong>{selectedMapPoints.length}</strong>
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-slate-500 py-8 text-center">
+                    Agrega un bus en <strong>Flota y Rutas</strong> para ver su recorrido.
+                  </p>
+                )}
               </div>
             )}
           </>

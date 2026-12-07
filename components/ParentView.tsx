@@ -1,7 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
+import type { RoutePoint } from './LiveRouteMap';
+
+const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-72 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center">
+      Cargando mapa en vivo...
+    </div>
+  ),
+});
 
 interface ProfileItem {
   id: string;
@@ -34,11 +45,12 @@ interface BusInfo {
   route_name: string;
 }
 
-interface BusLocation {
+interface BusLocationRow {
   bus_id: string;
-  lat: number;
-  lng: number;
-  updated_at: string;
+  lat: number | string;
+  lng: number | string;
+  updated_at?: string;
+  created_at?: string;
 }
 
 interface ParentViewProps {
@@ -50,7 +62,7 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
   const [children, setChildren] = useState<StudentItem[]>([]);
   const [tripsByStudent, setTripsByStudent] = useState<Record<string, TripItem>>({});
   const [busesById, setBusesById] = useState<Record<string, BusInfo>>({});
-  const [locationsByBus, setLocationsByBus] = useState<Record<string, BusLocation>>({});
+  const [historyByBus, setHistoryByBus] = useState<Record<string, RoutePoint[]>>({});
   const [loading, setLoading] = useState(true);
 
   const todayDate = new Date().toISOString().split('T')[0];
@@ -91,6 +103,8 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
             .from('bus_locations')
             .select('bus_id, lat, lng, updated_at')
             .in('bus_id', busIds)
+            .order('updated_at', { ascending: true })
+            .limit(300)
         : Promise.resolve({ data: [] }),
     ]);
 
@@ -106,16 +120,20 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
     });
     setBusesById(busMap);
 
-    const locMap: Record<string, BusLocation> = {};
-    (locsRes.data ?? []).forEach((l) => {
-      locMap[l.bus_id] = {
-        bus_id: l.bus_id,
-        lat: Number(l.lat),
-        lng: Number(l.lng),
-        updated_at: l.updated_at,
-      };
+    const routeMap: Record<string, RoutePoint[]> = {};
+    ((locsRes.data ?? []) as BusLocationRow[]).forEach((row) => {
+      if (!row.bus_id) return;
+      const lat = Number(row.lat);
+      const lng = Number(row.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (!routeMap[row.bus_id]) routeMap[row.bus_id] = [];
+      routeMap[row.bus_id].push({
+        lat,
+        lng,
+        updated_at: row.updated_at || row.created_at,
+      });
     });
-    setLocationsByBus(locMap);
+    setHistoryByBus(routeMap);
 
     setLoading(false);
   }
@@ -138,18 +156,26 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'bus_locations' },
         (payload) => {
-          const row = payload.new as BusLocation | undefined;
-          if (row && row.bus_id) {
-            setLocationsByBus((prev) => ({
+          const row = payload.new as BusLocationRow | undefined;
+          if (!row?.bus_id) return;
+          const lat = Number(row.lat);
+          const lng = Number(row.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+          setHistoryByBus((prev) => {
+            const current = prev[row.bus_id] ?? [];
+            return {
               ...prev,
-              [row.bus_id]: {
-                bus_id: row.bus_id,
-                lat: Number(row.lat),
-                lng: Number(row.lng),
-                updated_at: row.updated_at,
-              },
-            }));
-          }
+              [row.bus_id]: [
+                ...current.slice(-299),
+                {
+                  lat,
+                  lng,
+                  updated_at: row.updated_at || row.created_at || new Date().toISOString(),
+                },
+              ],
+            };
+          });
         }
       )
       .subscribe();
@@ -232,9 +258,9 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
         ) : (
           children.map((child) => {
             const tripStatus = tripsByStudent[child.id]?.status ?? 'pending';
-            const canSeeLiveMap = tripStatus === 'picked_up';
             const bus = child.bus_id ? busesById[child.bus_id] : null;
-            const loc = child.bus_id ? locationsByBus[child.bus_id] : null;
+            const points = child.bus_id ? historyByBus[child.bus_id] ?? [] : [];
+            const latest = points.length > 0 ? points[points.length - 1] : null;
 
             return (
               <section
@@ -257,70 +283,60 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
                       tripStatus
                     )}`}
                   >
-                    {canSeeLiveMap && (
+                    {tripStatus === 'picked_up' && (
                       <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
                     )}
                     {getStatusText(tripStatus)}
                   </span>
                 </div>
 
-                {canSeeLiveMap ? (
-                  <div className="rounded-2xl overflow-hidden border border-amber-300/80 bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white p-5 space-y-4 shadow-inner">
+                {child.bus_id ? (
+                  <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 text-white p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
                         <span className="text-sm font-bold tracking-wide">
-                          MAPA EN VIVO · HIJO A BORDO
+                          RECORRIDO EN VIVO · {bus ? `${bus.plate_number} (${bus.route_name})` : 'BUS'}
                         </span>
                       </div>
-                      {loc && (
+                      {latest?.updated_at && (
                         <span className="text-[11px] font-mono text-slate-300">
-                          Actualizado: {new Date(loc.updated_at).toLocaleTimeString()}
+                          Última señal: {new Date(latest.updated_at).toLocaleTimeString()}
                         </span>
                       )}
                     </div>
 
-                    {loc ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="rounded-xl bg-white/10 border border-white/10 p-4">
-                          <p className="text-[11px] uppercase tracking-wider text-slate-300">
-                            Coordenadas actuales del bus
-                          </p>
-                          <p className="text-base font-mono font-bold text-amber-300 mt-1">
-                            {loc.lat.toFixed(5)}, {loc.lng.toFixed(5)}
-                          </p>
-                        </div>
+                    <LiveRouteMap
+                      points={points}
+                      busLabel={bus ? `${bus.plate_number} · ${bus.route_name}` : 'Bus escolar'}
+                      heightClass="h-72"
+                    />
 
-                        <div className="rounded-xl bg-white/10 border border-white/10 p-4 flex items-center justify-between">
-                          <div>
-                            <p className="text-[11px] uppercase tracking-wider text-slate-300">
-                              Ubicación externa
-                            </p>
-                            <p className="text-xs text-slate-200 mt-1">Abrir en mapa</p>
-                          </div>
-                          <a
-                            href={`https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lng}#map=16/${loc.lat}/${loc.lng}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-all"
-                          >
-                            Ver mapa
-                          </a>
-                        </div>
+                    {latest ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                        <span className="font-mono">
+                          Posición: {latest.lat.toFixed(5)}, {latest.lng.toFixed(5)} · Puntos:{' '}
+                          {points.length}
+                        </span>
+                        <a
+                          href={`https://www.openstreetmap.org/?mlat=${latest.lat}&mlon=${latest.lng}#map=16/${latest.lat}/${latest.lng}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 font-semibold transition-colors"
+                        >
+                          Abrir en OpenStreetMap
+                        </a>
                       </div>
                     ) : (
                       <p className="text-xs text-slate-300">
-                        Tu hijo ya fue marcado como <strong>Picked Up</strong>. Esperando la primera
-                        señal GPS del bus...
+                        Aún no hay coordenadas registradas para este bus hoy. En cuanto el chofer
+                        active su GPS, verás el recorrido aquí automáticamente.
                       </p>
                     )}
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 text-xs text-slate-600 flex items-center justify-between">
-                    <span>
-                      Por privacidad y seguridad, el mapa en vivo se activa únicamente cuando{' '}
-                      <strong>{child.full_name}</strong> está en estado <strong>Picked Up</strong>.
-                    </span>
+                  <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 text-xs text-slate-600">
+                    Este estudiante aún no tiene un bus asignado.
                   </div>
                 )}
               </section>
