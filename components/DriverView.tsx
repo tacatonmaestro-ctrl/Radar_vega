@@ -397,7 +397,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                   alumnos: <strong>{mapStops.length}</strong>
                 </span>
                 <span>
-                  <strong className="text-emerald-700">Verde punteado:</strong> Ruta más corta ·{' '}
+                  <strong className="text-emerald-700">Verde:</strong> Ruta marcada ·{' '}
                   <strong className="text-blue-600">Azul:</strong> Recorrido real
                 </span>
               </div>

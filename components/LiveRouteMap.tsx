@@ -102,17 +102,40 @@ export default function LiveRouteMap({
         Number.isFinite(s.lng)
     );
 
-    // 1. Ruta sugerida más corta (punteada esmeralda)
-    if (suggestedRoutePath.length > 1) {
-      L.polyline(suggestedRoutePath, {
+    const latest = validPoints.length > 0 ? validPoints[validPoints.length - 1] : null;
+
+    // Arma la línea de ruta: usa suggestedRoutePath si viene, o conecta el bus con las paradas
+    let lineToDraw: [number, number][] = suggestedRoutePath.filter(
+      (coord) =>
+        Array.isArray(coord) &&
+        coord.length === 2 &&
+        Number.isFinite(coord[0]) &&
+        Number.isFinite(coord[1])
+    );
+
+    if (lineToDraw.length <= 1 && validStops.length > 0) {
+      const fallbackPath: [number, number][] = [];
+      if (latest) {
+        fallbackPath.push([latest.lat, latest.lng]);
+      }
+      validStops.forEach((stop) => {
+        fallbackPath.push([stop.lat, stop.lng]);
+      });
+      if (fallbackPath.length > 1) {
+        lineToDraw = fallbackPath;
+      }
+    }
+
+    // 1. Línea de ruta marcada (verde esmeralda)
+    if (lineToDraw.length > 1) {
+      L.polyline(lineToDraw, {
         color: '#059669',
-        weight: 3,
-        opacity: 0.85,
-        dashArray: '8, 8',
+        weight: 4,
+        opacity: 0.9,
       }).addTo(layerGroup);
     }
 
-    // 2. Puntos de casas de todos los alumnos
+    // 2. Casas / paradas de los alumnos
     validStops.forEach((stop, idx) => {
       const badge = stop.order ?? idx + 1;
       const icon = L.divIcon({
@@ -126,15 +149,15 @@ export default function LiveRouteMap({
         .bindPopup(
           `<strong>#${badge} · ${stop.full_name}</strong><br/><small>${stop.pickup_address}</small>${
             typeof stop.distanceFromPrevKm === 'number'
-              ? `<br/><small>Tramo: ${stop.distanceFromPrevKm} km</small>`
+              ? `<br/><small>Distancia: ${stop.distanceFromPrevKm} km</small>`
               : ''
           }`
         )
         .addTo(layerGroup);
     });
 
-    // 3. Recorrido real del chofer (línea azul) + posición actual (ámbar)
-    if (validPoints.length > 0) {
+    // 3. Recorrido ya realizado por el chofer (línea azul) + bus actual (ámbar)
+    if (latest) {
       const latLngs: [number, number][] = validPoints.map((p) => [p.lat, p.lng]);
 
       if (latLngs.length > 1) {
@@ -145,7 +168,6 @@ export default function LiveRouteMap({
         }).addTo(layerGroup);
       }
 
-      const latest = validPoints[validPoints.length - 1];
       const currentLatLng: [number, number] = [latest.lat, latest.lng];
 
       const busMarker = L.circleMarker(currentLatLng, {
@@ -165,10 +187,17 @@ export default function LiveRouteMap({
         .addTo(layerGroup);
 
       busMarker.openPopup();
-      map.setView(currentLatLng, map.getZoom() || 15, { animate: true });
-    } else if (validStops.length > 0) {
-      const bounds = L.latLngBounds(validStops.map((s) => [s.lat, s.lng]));
-      map.fitBounds(bounds.pad(0.25));
+    }
+
+    // Ajustar encuadre para ver tanto el bus como las casas de los alumnos
+    const allBoundsPoints: [number, number][] = [];
+    if (latest) allBoundsPoints.push([latest.lat, latest.lng]);
+    validStops.forEach((s) => allBoundsPoints.push([s.lat, s.lng]));
+
+    if (allBoundsPoints.length > 1) {
+      map.fitBounds(L.latLngBounds(allBoundsPoints).pad(0.25));
+    } else if (allBoundsPoints.length === 1) {
+      map.setView(allBoundsPoints[0], 16, { animate: true });
     }
 
     map.invalidateSize();
