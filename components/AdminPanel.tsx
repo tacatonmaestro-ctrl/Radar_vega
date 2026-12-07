@@ -3,13 +3,22 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
-import type { RoutePoint } from './LiveRouteMap';
+import type { RoutePoint, StudentStop } from './LiveRouteMap';
 
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
   ssr: false,
   loading: () => (
     <div className="h-80 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center">
       Cargando mapa de flota...
+    </div>
+  ),
+});
+
+const StudentLocationPickerMap = dynamic(() => import('./StudentLocationPickerMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-56 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center">
+      Cargando minimapa...
     </div>
   ),
 });
@@ -35,6 +44,8 @@ interface StudentItem {
   parent_id: string | null;
   bus_id: string | null;
   pickup_address: string;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
 }
 
 interface AdminPanelProps {
@@ -185,6 +196,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
   const [busSearch, setBusSearch] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
 
+  // Crear usuario nuevo
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newFullName, setNewFullName] = useState('');
@@ -192,23 +204,35 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
   const [newPhone, setNewPhone] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
 
+  // Editar usuario existente
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [editFullName, setEditFullName] = useState('');
   const [editRole, setEditRole] = useState<'driver' | 'parent' | 'admin'>('driver');
   const [editPhone, setEditPhone] = useState('');
   const [updatingProfile, setUpdatingProfile] = useState(false);
 
+  // Formulario Bus
   const [plateNumber, setPlateNumber] = useState('');
   const [routeName, setRouteName] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [isBusActive, setIsBusActive] = useState(true);
   const [savingBus, setSavingBus] = useState(false);
 
+  // Formulario Nuevo Estudiante + minimapa
   const [studentName, setStudentName] = useState('');
   const [pickupAddress, setPickupAddress] = useState('');
   const [selectedParentId, setSelectedParentId] = useState('');
   const [selectedBusId, setSelectedBusId] = useState('');
+  const [newStudentLat, setNewStudentLat] = useState<number | null>(null);
+  const [newStudentLng, setNewStudentLng] = useState<number | null>(null);
+  const [showNewStudentPicker, setShowNewStudentPicker] = useState(false);
   const [savingStudent, setSavingStudent] = useState(false);
+
+  // Minimapa de edición por estudiante existente
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
+  const [draftLat, setDraftLat] = useState<number | null>(null);
+  const [draftLng, setDraftLng] = useState<number | null>(null);
+  const [savingCoordId, setSavingCoordId] = useState<string | null>(null);
 
   function syncEditForm(list: ProfileItem[], preferredId?: string) {
     if (list.length === 0) {
@@ -240,7 +264,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
         .order('plate_number'),
       supabase
         .from('students')
-        .select('id, full_name, parent_id, bus_id, pickup_address')
+        .select('id, full_name, parent_id, bus_id, pickup_address, pickup_lat, pickup_lng')
         .order('full_name'),
       supabase
         .from('bus_locations')
@@ -326,6 +350,48 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     setErrorMsg(null);
   }
 
+  function openStudentMiniMap(student: StudentItem) {
+    clearAlerts();
+    if (editingStudentId === student.id) {
+      setEditingStudentId(null);
+      return;
+    }
+    setEditingStudentId(student.id);
+    setDraftLat(student.pickup_lat ?? 14.4894);
+    setDraftLng(student.pickup_lng ?? -90.6153);
+  }
+
+  async function handleSaveStudentCoordinates(studentId: string, lat: number | null, lng: number | null) {
+    clearAlerts();
+    if (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      setErrorMsg('Selecciona un punto en el minimapa antes de guardar.');
+      return;
+    }
+
+    setSavingCoordId(studentId);
+    const { data, error } = await supabase
+      .from('students')
+      .update({ pickup_lat: lat, pickup_lng: lng })
+      .eq('id', studentId)
+      .select('id, pickup_lat, pickup_lng')
+      .maybeSingle();
+
+    if (error) {
+      setErrorMsg(`No se pudo guardar la posición: ${error.message}`);
+    } else {
+      const savedLat = data?.pickup_lat ?? lat;
+      const savedLng = data?.pickup_lng ?? lng;
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === studentId ? { ...s, pickup_lat: savedLat, pickup_lng: savedLng } : s
+        )
+      );
+      setEditingStudentId(null);
+      setStatusMsg(`Posición guardada (${savedLat.toFixed(5)}, ${savedLng.toFixed(5)}).`);
+    }
+    setSavingCoordId(null);
+  }
+
   const drivers = profiles.filter((p) => p.role === 'driver');
   const parents = profiles.filter((p) => p.role === 'parent');
 
@@ -338,7 +404,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
   const parentOptions: SearchOption[] = parents.map((p) => ({
     id: p.id,
     label: p.full_name,
-    sublabel: dPhoneOrLabel(p),
+    sublabel: p.phone ? `Tel: ${p.phone}` : 'Encargado',
   }));
 
   const busOptions: SearchOption[] = buses.map((b) => ({
@@ -352,10 +418,6 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     label: p.full_name,
     sublabel: `${p.role}${p.phone ? ` · Tel: ${p.phone}` : ''}`,
   }));
-
-  function dPhoneOrLabel(p: ProfileItem) {
-    return p.phone ? `Tel: ${p.phone}` : 'Encargado';
-  }
 
   function getProfileName(id: string | null) {
     if (!id) return 'Sin asignar';
@@ -537,6 +599,8 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
         pickup_address: pickupAddress.trim(),
         parent_id: selectedParentId || null,
         bus_id: selectedBusId || null,
+        pickup_lat: newStudentLat,
+        pickup_lng: newStudentLng,
       })
       .select()
       .maybeSingle();
@@ -568,6 +632,9 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
     setPickupAddress('');
     setSelectedParentId('');
     setSelectedBusId('');
+    setNewStudentLat(null);
+    setNewStudentLng(null);
+    setShowNewStudentPicker(false);
     await loadAllAdminData();
     setSavingStudent(false);
   }
@@ -595,6 +662,17 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
 
   const selectedMapBus = buses.find((b) => b.id === mapBusId) ?? buses[0] ?? null;
   const selectedMapPoints = selectedMapBus ? historyByBus[selectedMapBus.id] ?? [] : [];
+  const busStops: StudentStop[] = selectedMapBus
+    ? students
+        .filter((s) => s.bus_id === selectedMapBus.id)
+        .map((s) => ({
+          id: s.id,
+          full_name: s.full_name,
+          pickup_address: s.pickup_address,
+          lat: s.pickup_lat ?? null,
+          lng: s.pickup_lng ?? null,
+        }))
+    : [];
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200/70 text-slate-900">
@@ -1095,6 +1173,38 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                     onChange={setSelectedBusId}
                   />
 
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewStudentPicker((prev) => !prev);
+                        if (newStudentLat === null || newStudentLng === null) {
+                          setNewStudentLat(14.4894);
+                          setNewStudentLng(-90.6153);
+                        }
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold cursor-pointer"
+                    >
+                      {showNewStudentPicker
+                        ? 'Ocultar minimapa'
+                        : newStudentLat !== null && newStudentLng !== null
+                        ? 'Cambiar posición en minimapa'
+                        : 'Abrir minimapa para ubicar casa'}
+                    </button>
+
+                    {showNewStudentPicker && (
+                      <StudentLocationPickerMap
+                        lat={newStudentLat}
+                        lng={newStudentLng}
+                        onChange={(lat, lng) => {
+                          setNewStudentLat(lat);
+                          setNewStudentLng(lng);
+                        }}
+                        heightClass="h-48"
+                      />
+                    )}
+                  </div>
+
                   <button
                     type="submit"
                     disabled={savingStudent}
@@ -1124,52 +1234,118 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                     </p>
                   ) : (
                     <div className="space-y-4">
-                      {filteredStudents.map((st) => (
-                        <div
-                          key={st.id}
-                          className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3"
-                        >
-                          <div>
-                            <p className="font-extrabold text-slate-900">{st.full_name}</p>
-                            <p className="text-xs text-slate-500">
-                              Recogida: {st.pickup_address} · Papá: {getProfileName(st.parent_id)} ·
-                              Bus: {getBusLabel(st.bus_id)}
-                            </p>
-                          </div>
+                      {filteredStudents.map((st) => {
+                        const hasCoords =
+                          typeof st.pickup_lat === 'number' &&
+                          typeof st.pickup_lng === 'number' &&
+                          Number.isFinite(st.pickup_lat) &&
+                          Number.isFinite(st.pickup_lng);
+                        const isPicking = editingStudentId === st.id;
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <SearchableSelect
-                              compact
-                              placeholder="Asignar papá/mamá..."
-                              emptyLabel="-- Sin papá --"
-                              options={parentOptions}
-                              value={st.parent_id ?? ''}
-                              onChange={(newParentId) =>
-                                handleUpdateStudentAssignment(
-                                  st.id,
-                                  newParentId || null,
-                                  st.bus_id
-                                )
-                              }
-                            />
+                        return (
+                          <div
+                            key={st.id}
+                            className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div>
+                                <p className="font-extrabold text-slate-900">{st.full_name}</p>
+                                <p className="text-xs text-slate-500">
+                                  Recogida: {st.pickup_address} · Papá: {getProfileName(st.parent_id)}{' '}
+                                  · Bus: {getBusLabel(st.bus_id)}
+                                </p>
+                                <p className="text-[11px] font-mono mt-0.5">
+                                  {hasCoords ? (
+                                    <span className="text-indigo-700 font-semibold">
+                                      Coordenadas: {st.pickup_lat!.toFixed(5)},{' '}
+                                      {st.pickup_lng!.toFixed(5)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-700">
+                                      Sin coordenadas guardadas
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
 
-                            <SearchableSelect
-                              compact
-                              placeholder="Asignar bus..."
-                              emptyLabel="-- Sin bus --"
-                              options={busOptions}
-                              value={st.bus_id ?? ''}
-                              onChange={(newBusId) =>
-                                handleUpdateStudentAssignment(
-                                  st.id,
-                                  st.parent_id,
-                                  newBusId || null
-                                )
-                              }
-                            />
+                              <button
+                                type="button"
+                                onClick={() => openStudentMiniMap(st)}
+                                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                              >
+                                {isPicking ? 'Cerrar minimapa' : 'Minimapa / Posición'}
+                              </button>
+                            </div>
+
+                            {isPicking && (
+                              <div className="p-3 rounded-2xl bg-white border border-indigo-200 space-y-3">
+                                <StudentLocationPickerMap
+                                  lat={draftLat}
+                                  lng={draftLng}
+                                  onChange={(lat, lng) => {
+                                    setDraftLat(lat);
+                                    setDraftLng(lng);
+                                  }}
+                                  heightClass="h-56"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingStudentId(null)}
+                                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingCoordId === st.id}
+                                    onClick={() =>
+                                      handleSaveStudentCoordinates(st.id, draftLat, draftLng)
+                                    }
+                                    className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                                  >
+                                    {savingCoordId === st.id
+                                      ? 'Guardando...'
+                                      : 'Guardar posición'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <SearchableSelect
+                                compact
+                                placeholder="Asignar papá/mamá..."
+                                emptyLabel="-- Sin papá --"
+                                options={parentOptions}
+                                value={st.parent_id ?? ''}
+                                onChange={(newParentId) =>
+                                  handleUpdateStudentAssignment(
+                                    st.id,
+                                    newParentId || null,
+                                    st.bus_id
+                                  )
+                                }
+                              />
+
+                              <SearchableSelect
+                                compact
+                                placeholder="Asignar bus..."
+                                emptyLabel="-- Sin bus --"
+                                options={busOptions}
+                                value={st.bus_id ?? ''}
+                                onChange={(newBusId) =>
+                                  handleUpdateStudentAssignment(
+                                    st.id,
+                                    st.parent_id,
+                                    newBusId || null
+                                  )
+                                }
+                              />
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1181,10 +1357,11 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-extrabold text-slate-900">
-                      Monitoreo de recorridos en vivo
+                      Monitoreo de recorridos y casas en vivo
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Selecciona una unidad para ver su trayectoria y posición actual.
+                      Selecciona una unidad para ver la trayectoria del bus y las casas de los
+                      alumnos.
                     </p>
                   </div>
 
@@ -1205,12 +1382,16 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
                   <>
                     <LiveRouteMap
                       points={selectedMapPoints}
+                      stops={busStops}
                       busLabel={`${selectedMapBus.plate_number} · ${selectedMapBus.route_name}`}
                       heightClass="h-80"
                     />
                     <p className="text-xs text-slate-500">
-                      Puntos registrados para {selectedMapBus.plate_number}:{' '}
-                      <strong>{selectedMapPoints.length}</strong>
+                      Puntos de ruta: <strong>{selectedMapPoints.length}</strong> · Casas con pin:{' '}
+                      <strong>
+                        {busStops.filter((s) => s.lat !== null && s.lng !== null).length}/
+                        {busStops.length}
+                      </strong>
                     </p>
                   </>
                 ) : (

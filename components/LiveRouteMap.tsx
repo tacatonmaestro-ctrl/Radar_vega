@@ -10,14 +10,28 @@ export interface RoutePoint {
   updated_at?: string;
 }
 
+export interface StudentStop {
+  id: string;
+  full_name: string;
+  pickup_address: string;
+  lat: number | null;
+  lng: number | null;
+  order?: number;
+  distanceFromPrevKm?: number;
+}
+
 interface LiveRouteMapProps {
   points: RoutePoint[];
+  stops?: StudentStop[];
+  suggestedRoutePath?: [number, number][];
   busLabel?: string;
   heightClass?: string;
 }
 
 export default function LiveRouteMap({
   points,
+  stops = [],
+  suggestedRoutePath = [],
   busLabel = 'Bus escolar',
   heightClass = 'h-72',
 }: LiveRouteMapProps) {
@@ -28,9 +42,19 @@ export default function LiveRouteMap({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const validStops = stops.filter(
+      (s): s is StudentStop & { lat: number; lng: number } =>
+        typeof s.lat === 'number' &&
+        typeof s.lng === 'number' &&
+        Number.isFinite(s.lat) &&
+        Number.isFinite(s.lng)
+    );
+
     const initialCenter: [number, number] =
       points.length > 0
         ? [points[points.length - 1].lat, points[points.length - 1].lng]
+        : validStops.length > 0
+        ? [validStops[0].lat, validStops[0].lng]
         : [14.4894, -90.6153];
 
     const map = L.map(containerRef.current, {
@@ -70,51 +94,85 @@ export default function LiveRouteMap({
       (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)
     );
 
-    if (validPoints.length === 0) return;
+    const validStops = stops.filter(
+      (s): s is StudentStop & { lat: number; lng: number } =>
+        typeof s.lat === 'number' &&
+        typeof s.lng === 'number' &&
+        Number.isFinite(s.lat) &&
+        Number.isFinite(s.lng)
+    );
 
-    const latLngs: [number, number][] = validPoints.map((p) => [p.lat, p.lng]);
-
-    if (latLngs.length > 1) {
-      L.polyline(latLngs, {
-        color: '#2563eb',
-        weight: 4,
+    // 1. Ruta sugerida más corta (punteada esmeralda)
+    if (suggestedRoutePath.length > 1) {
+      L.polyline(suggestedRoutePath, {
+        color: '#059669',
+        weight: 3,
         opacity: 0.85,
+        dashArray: '8, 8',
       }).addTo(layerGroup);
-
-      L.circleMarker(latLngs[0], {
-        radius: 6,
-        color: '#0f172a',
-        fillColor: '#10b981',
-        fillOpacity: 1,
-        weight: 2,
-      })
-        .bindPopup('Inicio del recorrido')
-        .addTo(layerGroup);
     }
 
-    const latest = validPoints[validPoints.length - 1];
-    const currentLatLng: [number, number] = [latest.lat, latest.lng];
+    // 2. Puntos de casas de todos los alumnos
+    validStops.forEach((stop, idx) => {
+      const badge = stop.order ?? idx + 1;
+      const icon = L.divIcon({
+        className: 'custom-stop-pin',
+        html: `<div style="background:#4f46e5;color:#fff;border:2px solid #fff;border-radius:9999px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;box-shadow:0 2px 6px rgba(0,0,0,0.35)">${badge}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
 
-    const busMarker = L.circleMarker(currentLatLng, {
-      radius: 9,
-      color: '#ffffff',
-      fillColor: '#f59e0b',
-      fillOpacity: 1,
-      weight: 3,
-    })
-      .bindPopup(
-        `<strong>${busLabel}</strong><br/>${latest.lat.toFixed(5)}, ${latest.lng.toFixed(5)}${
-          latest.updated_at
-            ? `<br/><small>${new Date(latest.updated_at).toLocaleTimeString()}</small>`
-            : ''
-        }`
-      )
-      .addTo(layerGroup);
+      L.marker([stop.lat, stop.lng], { icon })
+        .bindPopup(
+          `<strong>#${badge} · ${stop.full_name}</strong><br/><small>${stop.pickup_address}</small>${
+            typeof stop.distanceFromPrevKm === 'number'
+              ? `<br/><small>Tramo: ${stop.distanceFromPrevKm} km</small>`
+              : ''
+          }`
+        )
+        .addTo(layerGroup);
+    });
 
-    busMarker.openPopup();
-    map.setView(currentLatLng, map.getZoom() || 15, { animate: true });
+    // 3. Recorrido real del chofer (línea azul) + posición actual (ámbar)
+    if (validPoints.length > 0) {
+      const latLngs: [number, number][] = validPoints.map((p) => [p.lat, p.lng]);
+
+      if (latLngs.length > 1) {
+        L.polyline(latLngs, {
+          color: '#2563eb',
+          weight: 4,
+          opacity: 0.9,
+        }).addTo(layerGroup);
+      }
+
+      const latest = validPoints[validPoints.length - 1];
+      const currentLatLng: [number, number] = [latest.lat, latest.lng];
+
+      const busMarker = L.circleMarker(currentLatLng, {
+        radius: 9,
+        color: '#ffffff',
+        fillColor: '#f59e0b',
+        fillOpacity: 1,
+        weight: 3,
+      })
+        .bindPopup(
+          `<strong>${busLabel}</strong><br/>${latest.lat.toFixed(5)}, ${latest.lng.toFixed(5)}${
+            latest.updated_at
+              ? `<br/><small>${new Date(latest.updated_at).toLocaleTimeString()}</small>`
+              : ''
+          }`
+        )
+        .addTo(layerGroup);
+
+      busMarker.openPopup();
+      map.setView(currentLatLng, map.getZoom() || 15, { animate: true });
+    } else if (validStops.length > 0) {
+      const bounds = L.latLngBounds(validStops.map((s) => [s.lat, s.lng]));
+      map.fitBounds(bounds.pad(0.25));
+    }
+
     map.invalidateSize();
-  }, [points, busLabel]);
+  }, [points, stops, suggestedRoutePath, busLabel]);
 
   return (
     <div

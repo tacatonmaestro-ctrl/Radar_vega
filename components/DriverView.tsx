@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
-import type { RoutePoint } from './LiveRouteMap';
+import { computeShortestRoute } from '../lib/shortestRoute';
+import type { RoutePoint, StudentStop } from './LiveRouteMap';
 
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
   ssr: false,
@@ -35,6 +36,8 @@ interface StudentItem {
   parent_id: string | null;
   bus_id: string | null;
   pickup_address: string;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
 }
 
 interface TripItem {
@@ -85,7 +88,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
     const [studentsRes, tripsRes, locsRes] = await Promise.all([
       supabase
         .from('students')
-        .select('id, full_name, parent_id, bus_id, pickup_address')
+        .select('id, full_name, parent_id, bus_id, pickup_address, pickup_lat, pickup_lng')
         .eq('bus_id', assignedBus.id)
         .order('full_name'),
       supabase
@@ -226,6 +229,39 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
     };
   }, [currentUser.id]);
 
+  const latestPoint = routePoints.length > 0 ? routePoints[routePoints.length - 1] : null;
+
+  const stopsWithCoords = students.filter(
+    (s): s is StudentItem & { pickup_lat: number; pickup_lng: number } =>
+      typeof s.pickup_lat === 'number' &&
+      typeof s.pickup_lng === 'number' &&
+      Number.isFinite(s.pickup_lat) &&
+      Number.isFinite(s.pickup_lng)
+  );
+
+  const shortestRoute = computeShortestRoute(
+    latestPoint ? { lat: latestPoint.lat, lng: latestPoint.lng } : null,
+    stopsWithCoords.map((s) => ({
+      id: s.id,
+      full_name: s.full_name,
+      pickup_address: s.pickup_address,
+      lat: s.pickup_lat,
+      lng: s.pickup_lng,
+    }))
+  );
+
+  const mapStops: StudentStop[] = shortestRoute.orderedStops.map((s) => ({
+    id: s.id,
+    full_name: s.full_name,
+    pickup_address: s.pickup_address,
+    lat: s.lat,
+    lng: s.lng,
+    order: s.order,
+    distanceFromPrevKm: s.distanceFromPrevKm,
+  }));
+
+  const missingCoordsCount = students.length - stopsWithCoords.length;
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200/70 text-slate-900">
       <header className="sticky top-0 z-20 bg-slate-950/95 backdrop-blur-md text-white border-b border-white/10 shadow-lg">
@@ -298,9 +334,55 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
               <LiveRouteMap
                 points={routePoints}
+                stops={mapStops}
+                suggestedRoutePath={shortestRoute.polylinePath}
                 busLabel={`${bus.plate_number} · ${bus.route_name}`}
                 heightClass="h-72"
               />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <span>
+                  Ruta sugerida: <strong>{shortestRoute.totalDistanceKm} km</strong> · Puntos de
+                  alumnos: <strong>{mapStops.length}</strong>
+                </span>
+                <span>
+                  <strong className="text-emerald-700">Verde punteado:</strong> Ruta más corta ·{' '}
+                  <strong className="text-blue-600">Azul:</strong> Recorrido real
+                </span>
+              </div>
+
+              {missingCoordsCount > 0 && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  Hay {missingCoordsCount} estudiante(s) asignado(s) sin coordenadas guardadas. El
+                  admin puede fijar su casa desde el minimapa en <strong>Estudiantes</strong>.
+                </p>
+              )}
+
+              {shortestRoute.orderedStops.length > 0 && (
+                <div className="pt-2 space-y-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Orden sugerido de visita (ruta más corta)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {shortestRoute.orderedStops.map((stop) => (
+                      <div
+                        key={stop.id}
+                        className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-extrabold text-emerald-900">
+                            #{stop.order} {stop.full_name}
+                          </span>
+                          <p className="text-[11px] text-slate-600">{stop.pickup_address}</p>
+                        </div>
+                        <span className="font-mono text-[11px] font-bold text-emerald-800 shrink-0">
+                          {stop.distanceFromPrevKm} km
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
 
             <section className="rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
@@ -321,7 +403,12 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                       >
                         <div>
                           <p className="font-bold text-slate-900">{st.full_name}</p>
-                          <p className="text-xs text-slate-500">{st.pickup_address}</p>
+                          <p className="text-xs text-slate-500">
+                            {st.pickup_address}{' '}
+                            {typeof st.pickup_lat === 'number' && typeof st.pickup_lng === 'number'
+                              ? `· (${st.pickup_lat.toFixed(4)}, ${st.pickup_lng.toFixed(4)})`
+                              : '· Sin coordenada'}
+                          </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">

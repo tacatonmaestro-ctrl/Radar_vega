@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
-import type { RoutePoint } from './LiveRouteMap';
+import type { RoutePoint, StudentStop } from './LiveRouteMap';
 
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
   ssr: false,
@@ -27,6 +27,8 @@ interface StudentItem {
   parent_id: string | null;
   bus_id: string | null;
   pickup_address: string;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
 }
 
 interface TripItem {
@@ -72,7 +74,7 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
 
     const { data: studentsData } = await supabase
       .from('students')
-      .select('id, full_name, parent_id, bus_id, pickup_address')
+      .select('id, full_name, parent_id, bus_id, pickup_address, pickup_lat, pickup_lng')
       .eq('parent_id', currentUser.id)
       .order('full_name');
 
@@ -261,6 +263,15 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
             const bus = child.bus_id ? busesById[child.bus_id] : null;
             const points = child.bus_id ? historyByBus[child.bus_id] ?? [] : [];
             const latest = points.length > 0 ? points[points.length - 1] : null;
+            const childStop: StudentStop[] = [
+              {
+                id: child.id,
+                full_name: child.full_name,
+                pickup_address: child.pickup_address,
+                lat: child.pickup_lat ?? null,
+                lng: child.pickup_lng ?? null,
+              },
+            ];
 
             return (
               <section
@@ -308,6 +319,7 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
 
                     <LiveRouteMap
                       points={points}
+                      stops={childStop}
                       busLabel={bus ? `${bus.plate_number} · ${bus.route_name}` : 'Bus escolar'}
                       heightClass="h-72"
                     />
