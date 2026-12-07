@@ -9,7 +9,7 @@ import type { RoutePoint, StudentStop } from './LiveRouteMap';
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
   ssr: false,
   loading: () => (
-    <div className="h-72 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center animate-pulse">
+    <div className="h-80 w-full rounded-2xl bg-slate-800/80 text-slate-300 text-xs flex items-center justify-center animate-pulse">
       Cargando mapa del recorrido...
     </div>
   ),
@@ -60,7 +60,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [tracking, setTracking] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('EN ESPERA · GPS detenido');
-  const [showMiniMap, setShowMiniMap] = useState(true);
+  const [showMap, setShowMap] = useState(true);
   const [loading, setLoading] = useState(true);
   const [updatingStudentId, setUpdatingStudentId] = useState<string | null>(null);
 
@@ -354,10 +354,10 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowMiniMap((prev) => !prev)}
+                    onClick={() => setShowMap((prev) => !prev)}
                     className={`px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 hover:shadow-md hover:shadow-indigo-600/15 border border-indigo-200 text-indigo-900 text-xs font-extrabold ${btnEffect}`}
                   >
-                    {showMiniMap ? 'Ocultar minimapa' : 'Ver minimapa'}
+                    {showMap ? 'Ocultar mapa' : 'Ver mapa'}
                   </button>
 
                   {!tracking ? (
@@ -380,53 +380,27 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-                <div className={showMiniMap ? 'lg:col-span-2 space-y-2' : 'lg:col-span-3 space-y-2'}>
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Mapa principal de ruta
-                  </p>
+              {showMap && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Mapa de ruta
+                    </p>
+                    {mapStops[0] && (
+                      <span className="text-xs font-semibold text-emerald-700">
+                        Siguiente: #{mapStops[0].order} {mapStops[0].full_name}
+                      </span>
+                    )}
+                  </div>
                   <LiveRouteMap
                     points={routePoints}
                     stops={mapStops}
                     suggestedRoutePath={shortestRoute.polylinePath}
                     busLabel={`${bus.plate_number} · ${bus.route_name}`}
-                    heightClass="h-72"
+                    heightClass="h-80"
                   />
                 </div>
-
-                {showMiniMap && (
-                  <div className="rounded-2xl border border-indigo-200 bg-slate-900 text-white p-3.5 space-y-2.5 shadow-md">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold tracking-wide text-indigo-300">
-                        MINIMAPA DE RUTA
-                      </span>
-                      <span className="text-[11px] font-mono text-emerald-300">
-                        {shortestRoute.totalDistanceKm} km
-                      </span>
-                    </div>
-
-                    <LiveRouteMap
-                      points={routePoints}
-                      stops={mapStops}
-                      suggestedRoutePath={shortestRoute.polylinePath}
-                      busLabel={`${bus.plate_number}`}
-                      heightClass="h-44"
-                    />
-
-                    <div className="text-[11px] text-slate-300 space-y-1">
-                      <p>
-                        Paradas en orden: <strong>{mapStops.length}</strong> de{' '}
-                        <strong>{students.length}</strong>
-                      </p>
-                      {mapStops[0] && (
-                        <p className="text-emerald-300 font-semibold truncate">
-                          Siguiente: #{mapStops[0].order} {mapStops[0].full_name}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <span>
@@ -442,7 +416,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
               {missingCoordsCount > 0 && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                   Hay {missingCoordsCount} pasajero(s) sin coordenadas guardadas. El administrador
-                  puede fijar su casa en el minimapa desde <strong>Estudiantes</strong>.
+                  puede fijar su casa en el mapa desde <strong>Estudiantes</strong>.
                 </p>
               )}
 
