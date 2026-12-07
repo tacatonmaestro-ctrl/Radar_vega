@@ -59,7 +59,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
   const [tripsByStudent, setTripsByStudent] = useState<Record<string, TripItem>>({});
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [tracking, setTracking] = useState(false);
-  const [gpsStatus, setGpsStatus] = useState<string>('GPS detenido');
+  const [gpsStatus, setGpsStatus] = useState<string>('EN ESPERA · GPS detenido');
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [loading, setLoading] = useState(true);
 
@@ -143,7 +143,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
       ...prev.slice(-299),
       { lat, lng, updated_at: nowIso },
     ]);
-    setGpsStatus(`Transmitiendo (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+    setGpsStatus(`EN RUTA · (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
   }
 
   function startGpsTracking() {
@@ -185,7 +185,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
       watchIdRef.current = null;
     }
     setTracking(false);
-    setGpsStatus('GPS detenido');
+    setGpsStatus('EN ESPERA · GPS detenido');
   }
 
   async function handleTripStatus(studentId: string, status: 'picked_up' | 'delivered' | 'absent') {
@@ -269,10 +269,11 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
         <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-bold tracking-tight">
-              Radar Vega · Consola del Chofer
+              Radar Vega · Consola Chofer
             </h1>
             <p className="text-xs text-slate-400">
-              Chofer: <span className="text-slate-200 font-semibold">{currentUser.full_name}</span>
+              Chofer: <span className="text-slate-200 font-semibold">{currentUser.full_name}</span> ·{' '}
+              {todayDate}
             </p>
           </div>
 
@@ -296,13 +297,13 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         {loading ? (
           <div className="rounded-3xl bg-white border border-slate-200 p-10 text-center text-slate-500">
-            Cargando ruta y estudiantes...
+            Cargando ruta y pasajeros...
           </div>
         ) : !bus ? (
           <div className="rounded-3xl bg-white border border-slate-200 p-8 text-center space-y-2">
-            <h2 className="text-lg font-extrabold text-slate-900">Sin bus asignado</h2>
+            <h2 className="text-lg font-extrabold text-slate-900">Sin autobús asignado</h2>
             <p className="text-sm text-slate-600">
-              Pide al administrador que asigne tu perfil a un bus en <strong>Flota y Rutas</strong>.
+              Pide al administrador que asigne tu perfil a un autobús en <strong>Flota y Rutas</strong>.
             </p>
           </div>
         ) : (
@@ -310,10 +311,24 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
             <section className="rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-xl font-extrabold text-slate-900">
-                    Bus {bus.plate_number} · {bus.route_name}
-                  </h2>
-                  <p className="text-xs font-mono text-slate-600 mt-1">{gpsStatus}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xl font-extrabold text-slate-900">
+                      Autobús {bus.plate_number}
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                      {tracking ? 'EN RUTA' : 'EN ESPERA'}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-slate-600 mt-0.5">{bus.route_name}</p>
+                  <p className="text-xs font-mono text-slate-500 mt-1">
+                    {latestPoint
+                      ? `Coordenadas: ${latestPoint.lat.toFixed(5)}, ${latestPoint.lng.toFixed(5)}${
+                          latestPoint.updated_at
+                            ? ` · ${new Date(latestPoint.updated_at).toLocaleTimeString()}`
+                            : ''
+                        }`
+                      : gpsStatus}
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -330,7 +345,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                       onClick={startGpsTracking}
                       className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm cursor-pointer"
                     >
-                      Iniciar transmisión GPS
+                      Iniciar ruta y GPS
                     </button>
                   ) : (
                     <button
@@ -394,18 +409,18 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <span>
                   Ruta sugerida: <strong>{shortestRoute.totalDistanceKm} km</strong> · Puntos de
-                  alumnos: <strong>{mapStops.length}</strong>
+                  pasajeros: <strong>{mapStops.length}</strong>
                 </span>
                 <span>
-                  <strong className="text-emerald-700">Verde:</strong> Ruta marcada ·{' '}
+                  <strong className="text-emerald-700">Verde:</strong> Línea de ruta ·{' '}
                   <strong className="text-blue-600">Azul:</strong> Recorrido real
                 </span>
               </div>
 
               {missingCoordsCount > 0 && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                  Hay {missingCoordsCount} estudiante(s) asignado(s) sin coordenadas guardadas. El
-                  admin puede fijar su casa desde el minimapa en <strong>Estudiantes</strong>.
+                  Hay {missingCoordsCount} pasajero(s) sin coordenadas guardadas. El administrador
+                  puede fijar su casa en el minimapa desde <strong>Estudiantes</strong>.
                 </p>
               )}
 
@@ -438,11 +453,11 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
 
             <section className="rounded-3xl bg-white border border-slate-200/90 p-6 space-y-4 shadow-sm">
               <h2 className="text-lg font-extrabold text-slate-900">
-                Estudiantes de la ruta ({students.length})
+                Pasajeros del día ({students.length})
               </h2>
 
               {students.length === 0 ? (
-                <p className="text-sm text-slate-500">No hay estudiantes asignados a este bus.</p>
+                <p className="text-sm text-slate-500">No hay pasajeros asignados a este autobús.</p>
               ) : (
                 <div className="divide-y divide-slate-100">
                   {students.map((st) => {
@@ -472,7 +487,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                                 : 'bg-slate-100 hover:bg-amber-100 text-slate-800'
                             }`}
                           >
-                            Picked Up
+                            Recogido
                           </button>
                           <button
                             type="button"
@@ -483,7 +498,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                                 : 'bg-slate-100 hover:bg-emerald-100 text-slate-800'
                             }`}
                           >
-                            Delivered
+                            Entregado
                           </button>
                           <button
                             type="button"
@@ -494,7 +509,7 @@ export default function DriverView({ currentUser, onLogout }: DriverViewProps) {
                                 : 'bg-slate-100 hover:bg-rose-100 text-slate-800'
                             }`}
                           >
-                            Absent
+                            Ausente
                           </button>
                         </div>
                       </div>
