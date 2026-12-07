@@ -802,7 +802,7 @@ export default function AdminPanel({ currentUser, onLogout }: AdminPanelProps) {
 
                   {filteredProfiles.length === 0 ? (
                     <p className="text-sm text-slate-500 py-8 text-center">
-                      No se encontraron perfiles con "{userSearch}".
+                      No se encontraron perfiles con &ldquo;{userSearch}&rdquo;.
                     </p>
                   ) : (
                     <div className="divide-y divide-slate-100">
