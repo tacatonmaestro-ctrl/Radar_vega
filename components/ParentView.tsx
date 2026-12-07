@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '../lib/supabase';
+import { computeShortestRoute } from '../lib/shortestRoute';
 import type { RoutePoint, StudentStop } from './LiveRouteMap';
 
 const LiveRouteMap = dynamic(() => import('./LiveRouteMap'), {
@@ -263,13 +264,38 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
             const bus = child.bus_id ? busesById[child.bus_id] : null;
             const points = child.bus_id ? historyByBus[child.bus_id] ?? [] : [];
             const latest = points.length > 0 ? points[points.length - 1] : null;
+
+            const hasChildCoords =
+              typeof child.pickup_lat === 'number' &&
+              typeof child.pickup_lng === 'number' &&
+              Number.isFinite(child.pickup_lat) &&
+              Number.isFinite(child.pickup_lng);
+
+            const routeToChild = computeShortestRoute(
+              latest ? { lat: latest.lat, lng: latest.lng } : null,
+              hasChildCoords
+                ? [
+                    {
+                      id: child.id,
+                      full_name: child.full_name,
+                      pickup_address: child.pickup_address,
+                      lat: child.pickup_lat!,
+                      lng: child.pickup_lng!,
+                    },
+                  ]
+                : []
+            );
+
             const childStop: StudentStop[] = [
               {
                 id: child.id,
                 full_name: child.full_name,
                 pickup_address: child.pickup_address,
-                lat: child.pickup_lat ?? null,
-                lng: child.pickup_lng ?? null,
+                lat: hasChildCoords ? child.pickup_lat! : null,
+                lng: hasChildCoords ? child.pickup_lng! : null,
+                order: 1,
+                distanceFromPrevKm:
+                  latest && hasChildCoords ? routeToChild.totalDistanceKm : undefined,
               },
             ];
 
@@ -320,12 +346,27 @@ export default function ParentView({ currentUser, onLogout }: ParentViewProps) {
                     <LiveRouteMap
                       points={points}
                       stops={childStop}
+                      suggestedRoutePath={routeToChild.polylinePath}
                       busLabel={bus ? `${bus.plate_number} · ${bus.route_name}` : 'Bus escolar'}
                       heightClass="h-72"
                     />
 
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                      <span>
+                        {latest && hasChildCoords
+                          ? `Distancia estimada a casa: ${routeToChild.totalDistanceKm} km`
+                          : hasChildCoords
+                          ? 'Casa marcada en el mapa · Esperando señal GPS del bus'
+                          : 'Aún no se ha guardado el pin de la casa en el minimapa'}
+                      </span>
+                      <span>
+                        <strong className="text-emerald-400">Verde punteado:</strong> Trayecto a casa ·{' '}
+                        <strong className="text-blue-400">Azul:</strong> Recorrido bus
+                      </span>
+                    </div>
+
                     {latest ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 pt-1 border-t border-white/10">
                         <span className="font-mono">
                           Posición: {latest.lat.toFixed(5)}, {latest.lng.toFixed(5)} · Puntos:{' '}
                           {points.length}
